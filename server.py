@@ -1,5 +1,6 @@
 
 import socket
+import threading
 from protocol import create_reply, decode_message, encode_message
 
 HOST = "127.0.0.1"
@@ -62,10 +63,14 @@ def handle_client(connection, address):
     print(f"Cliente conectado: {address}")
 
     try:
+        connection.settimeout(10)
         request = get_request(connection)
 
         if request is None:
             return
+
+        if not isinstance(request, dict):
+            raise ValueError("A requisição deve ser um objeto JSON.")
 
         print(f"Requisição recebida: {request}")
 
@@ -113,7 +118,11 @@ def start_server():
     try:
         while True:
             connection, address = server.accept()
-            handle_client(connection, address)
+            threading.Thread(
+                target=handle_client,
+                args=(connection, address),
+                daemon=True
+            ).start()
 
     except KeyboardInterrupt:
         print("\nServidor encerrado.")
