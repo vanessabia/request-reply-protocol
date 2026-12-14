@@ -155,3 +155,42 @@ Apresenta o menu de operações, recebe os valores informados pelo usuário, sol
 - **TCP:** protocolo de transporte responsável pela transmissão confiável e ordenada dos dados.
 - **JSON:** formato utilizado para estruturar as mensagens.
 - **Git e GitHub:** ferramentas utilizadas para versionamento e publicação
+
+
+## 7. Como testar
+
+**Requisito:** Python 3.7 ou superior (não usa bibliotecas externas).
+
+1. Clone o repositório e entre na pasta:
+
+```bash
+git clone https://github.com/vanessabia/request-reply-protocol.git
+cd request-reply-protocol
+```
+
+2. Em um terminal, inicie o servidor:
+
+```bash
+python server.py
+```
+
+3. Em outro terminal, na mesma pasta, inicie o cliente:
+
+```bash
+python client.py
+```
+
+4. Escolha uma operação no menu e informe os números:
+
+| Opção | Valores | Saída esperada |
+|---|---|---|
+| 1 (soma) | 10 e 5 | Resultado: 15.0 |
+| 2 (subtração) | 10 e 5 | Resultado: 5.0 |
+| 3 (multiplicação) | 10 e 5 | Resultado: 50.0 |
+| 4 (divisão) | 10 e 5 | Resultado: 2.0 |
+| 4 (divisão) | 1 e 0 | Erro: Não é possível dividir por zero. |
+| 9 | (nenhum) | Opção inválida. |
+
+**Testando uma falha:** encerre o servidor com Ctrl+C e peça uma operação no cliente. Deve aparecer "Falha na operação", sem o programa fechar.
+
+Para sair, digite 0 no cliente.
