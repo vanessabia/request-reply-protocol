@@ -1,31 +1,40 @@
-
 import socket
 import threading
-from protocol import create_reply, decode_message, encode_message
+from protocol import (
+    REQUEST, REPLY, SOMA, SUBTRACAO, MULTIPLICACAO, DIVISAO,
+    RemoteRef, create_message, encode_message, receive_message,
+    marshal, unmarshal
+)
 
 HOST = "127.0.0.1"
 PORT = 5000
 
 
-def execute_operation(operation, arguments):
+def execute_operation(operation_id, arguments):
     """
-    Executa a operação solicitada pelo cliente.
+    Executa a operação pedida pelo cliente.
+
+    O que faz: calcula soma, subtração, multiplicação ou divisão.
+    Como faz: desempacota o vetor de bytes em dois números e escolhe o
+    cálculo pelo operationId. Gera ValueError para divisão por zero ou
+    operação desconhecida.
     """
+    first, second = unmarshal(arguments)
 
-    if operation == "soma":
-        return arguments[0] + arguments[1]
+    if operation_id == SOMA:
+        return first + second
 
-    elif operation == "subtracao":
-        return arguments[0] - arguments[1]
+    elif operation_id == SUBTRACAO:
+        return first - second
 
-    elif operation == "multiplicacao":
-        return arguments[0] * arguments[1]
+    elif operation_id == MULTIPLICACAO:
+        return first * second
 
-    elif operation == "divisao":
-        if arguments[1] == 0:
+    elif operation_id == DIVISAO:
+        if second == 0:
             raise ValueError("Não é possível dividir por zero.")
 
-        return arguments[0] / arguments[1]
+        return first / second
 
     else:
         raise ValueError("Operação não reconhecida.")
@@ -33,32 +42,33 @@ def execute_operation(operation, arguments):
 
 def get_request(connection):
     """
-    Recebe uma requisição enviada pelo cliente.
+    Lê uma requisição do cliente (getRequest, Figura 5.3).
+
+    Como faz: usa receive_message no socket da conexão aceita. Devolve None
+    se o cliente fechar a conexão antes de enviar a mensagem completa.
     """
-    data = b""
-
-    while not data.endswith(b"\n"):
-        part = connection.recv(1024)
-
-        if not part:
-            return None
-
-        data += part
-
-    return decode_message(data.strip())
+    return receive_message(connection)
 
 
 def send_reply(connection, reply):
     """
-    Envia a resposta do servidor ao cliente.
+    Envia a resposta ao cliente (sendReply, Figura 5.3).
+
+    Como faz: codifica a mensagem e a envia com sendall. Com TCP, o socket
+    da conexão já identifica o endereço e a porta do cliente.
     """
     connection.sendall(encode_message(reply))
 
 
 def handle_client(connection, address):
     """
-    Recebe a requisição, executa a operação
-    e envia a resposta correspondente.
+    Atende um cliente, do recebimento da requisição ao envio da resposta.
+
+    O que faz: valida a requisição, executa a operação e responde.
+    Como faz: roda em uma thread própria, com tempo limite de 10 segundos.
+    A resposta repete o requestId e o operationId da requisição. Erros da
+    operação voltam para o cliente no campo "error"; a conexão é sempre
+    fechada no final.
     """
     print(f"Cliente conectado: {address}")
 
@@ -75,20 +85,34 @@ def handle_client(connection, address):
         print(f"Requisição recebida: {request}")
 
         request_id = request.get("requestId")
+        operation_id = request.get("operationId")
 
         try:
-            if request.get("messageType") != "REQUEST":
+            if request.get("messageType") != REQUEST:
                 raise ValueError("Tipo de mensagem inválido.")
 
+            arguments = request.get("arguments")
+
+            if not isinstance(arguments, str):
+                raise ValueError("Argumentos inválidos.")
+
             result = execute_operation(
-                request["operation"],
-                request["arguments"]
+                operation_id,
+                arguments.encode("utf-8")
             )
 
-            reply = create_reply(request_id, result=result)
+            outcome = {"result": result, "error": None}
 
-        except (ValueError, KeyError, IndexError, TypeError) as error:
-            reply = create_reply(request_id, error=str(error))
+        except (ValueError, TypeError, OverflowError) as error:
+            outcome = {"result": None, "error": str(error)}
+
+        reply = create_message(
+            REPLY,
+            request_id,
+            RemoteRef(HOST, PORT),
+            operation_id,
+            marshal(outcome)
+        )
 
         send_reply(connection, reply)
 
@@ -105,6 +129,9 @@ def handle_client(connection, address):
 def start_server():
     """
     Inicializa o servidor TCP e aguarda clientes.
+
+    Como faz: cria o socket, associa ao endereço e à porta, escuta conexões
+    e inicia uma thread com handle_client para cada cliente aceito.
     """
     server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
 
