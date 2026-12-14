@@ -4,7 +4,7 @@
 
 Este projeto apresenta uma implementação do protocolo **Request-Reply**, utilizando a linguagem Python e sockets TCP para realizar a comunicação entre processos em uma arquitetura cliente-servidor.
 
-A implementação foi desenvolvida como atividade prática da disciplina, tendo como referência os conceitos apresentados no capítulo 5, especialmente a seção 5.2, do livro *Distributed Systems: Concepts and Design*, de George Coulouris e outros autores.
+A implementação foi desenvolvida como atividade prática da disciplina, tendo como referência os conceitos apresentados no capítulo 5, especialmente a seção 5.2, do livro *Sistemas Distribuídos: Conceitos e Projeto*, de George Coulouris e outros autores.
 
 O sistema permite que um cliente solicite a execução de operações matemáticas a um servidor remoto. O servidor recebe a requisição, executa a operação solicitada e devolve uma resposta ao cliente.
 
@@ -48,7 +48,7 @@ O projeto utiliza uma arquitetura cliente-servidor composta por três módulos p
 |---|---|
 | `client.py` | Enviar requisições e receber respostas. |
 | `server.py` | Receber requisições, executar operações e enviar respostas. |
-| `protocol.py` | Criar, codificar e decodificar as mensagens do protocolo. |
+| `protocol.py` | Montar, empacotar e receber as mensagens do protocolo. |
 
 ### Fluxo de comunicação
 
@@ -64,16 +64,27 @@ O projeto utiliza uma arquitetura cliente-servidor composta por três módulos p
 
 ### Estrutura das mensagens
 
-As mensagens são representadas em formato JSON.
+As mensagens seguem os campos da Figura 5.4 do livro e são transmitidas em JSON.
+
+| Campo | Conteúdo |
+|---|---|
+| `messageType` | 0 para requisição (Request) e 1 para resposta (Reply) |
+| `requestId` | Número crescente gerado pelo cliente, repetido na resposta |
+| `remoteReference` | Endereço (`host`) e porta (`port`) do servidor |
+| `operationId` | 1 = soma, 2 = subtração, 3 = multiplicação, 4 = divisão |
+| `arguments` | Argumentos (na requisição) ou resultado (na resposta) |
+
+O campo `arguments` leva o vetor de bytes convertido em texto UTF-8, pois o JSON não transporta bytes diretamente.
 
 **Exemplo de requisição:**
 
 ```json
 {
-    "messageType": "REQUEST",
+    "messageType": 0,
     "requestId": 1,
-    "operation": "soma",
-    "arguments": [10.0, 5.0]
+    "remoteReference": {"host": "127.0.0.1", "port": 5000},
+    "operationId": 1,
+    "arguments": "[10.0, 5.0]"
 }
 ```
 
@@ -81,83 +92,111 @@ As mensagens são representadas em formato JSON.
 
 ```json
 {
-    "messageType": "REPLY",
+    "messageType": 1,
     "requestId": 1,
-    "result": 15.0,
-    "error": null
+    "remoteReference": {"host": "127.0.0.1", "port": 5000},
+    "operationId": 1,
+    "arguments": "{\"result\": 15.0, \"error\": null}"
 }
 ```
 
-Quando ocorre um erro, o campo `error` contém a descrição do problema e o campo `result` recebe o valor `null`.
+Quando ocorre um erro, `error` traz a descrição e `result` recebe `null`.
 
 ## 5. Descrição dos métodos
 
 ### 5.1. Arquivo `protocol.py`
 
-Responsável pela criação e conversão das mensagens utilizadas na comunicação.
+Define o formato das mensagens, usado pelo cliente e pelo servidor.
 
-**`create_request(request_id, operation, arguments)`**
+**`RemoteRef(host, port)`**
 
-Cria uma mensagem de requisição contendo o tipo da mensagem, o identificador da requisição, a operação desejada e seus argumentos.
+Classe que representa a referência ao servidor remoto. É uma `dataclass` que guarda o endereço e a porta.
 
-**`create_reply(request_id, result=None, error=None)`**
+**`create_message(message_type, request_id, remote_reference, operation_id, arguments)`**
 
-Cria uma mensagem de resposta associada à requisição recebida. Pode conter o resultado da operação ou uma descrição de erro.
+Monta uma requisição ou uma resposta. Reúne os cinco campos em um dicionário, converte o `RemoteRef` em `host` e `port` e converte os bytes de `arguments` em texto UTF-8.
+
+**`marshal(data)`**
+
+Empacota um dado em um vetor de bytes: transforma em texto JSON e codifica em UTF-8.
+
+**`unmarshal(data)`**
+
+Faz o inverso: decodifica o UTF-8 e interpreta o texto como JSON.
 
 **`encode_message(message)`**
 
-Converte um dicionário Python em uma mensagem JSON codificada em UTF-8. Também adiciona o caractere de nova linha para delimitar o final da mensagem transmitida.
+Prepara a mensagem para envio: empacota com `marshal` e acrescenta `\n`, que marca o fim da mensagem.
 
-**`decode_message(message)`**
+**`receive_message(connection)`**
 
-Decodifica os bytes recebidos e converte a mensagem JSON novamente em um dicionário Python.
+Recebe uma mensagem completa: lê blocos de 1024 bytes até encontrar `\n` e desempacota o conteúdo. Devolve `None` se a conexão for fechada antes do fim.
 
 ### 5.2. Arquivo `server.py`
 
-Responsável pelo funcionamento do servidor e pelo processamento das requisições.
+**`execute_operation(operation_id, arguments)`**
 
-**`execute_operation(operation, arguments)`**
-
-Identifica a operação solicitada e executa o cálculo correspondente. Caso a operação seja inválida ou ocorra uma divisão por zero, gera uma mensagem de erro.
+Desempacota os dois números, escolhe o cálculo pelo `operationId` e devolve o resultado. Gera `ValueError` para divisão por zero ou operação desconhecida.
 
 **`get_request(connection)`**
 
-Recebe os dados enviados pelo cliente através do socket, identifica o final da mensagem e realiza sua decodificação.
+Lê a requisição do socket usando `receive_message`.
 
 **`send_reply(connection, reply)`**
 
-Codifica a mensagem de resposta e a transmite ao cliente utilizando o método `sendall()`.
+Codifica a resposta com `encode_message` e a envia com `sendall()`.
 
 **`handle_client(connection, address)`**
 
-Coordena o atendimento de um cliente: recebe a requisição, valida o tipo da mensagem, executa a operação, constrói a resposta e encerra a conexão.
+Atende um cliente: define um tempo limite de 10 segundos, recebe a requisição, confere se é um objeto JSON do tipo Request, executa a operação, monta a resposta com o mesmo `requestId` e envia. Erros da operação voltam no campo `error`; mensagens ilegíveis são descartadas. A conexão é sempre fechada no final.
 
 **`start_server()`**
 
-Inicializa o socket TCP, configura o endereço e a porta de comunicação, aguarda conexões e direciona cada conexão recebida para o processamento.
+Cria o socket TCP, associa ao endereço e à porta, escuta conexões e inicia uma thread com `handle_client` para cada cliente, para que um não bloqueie os outros.
 
 ### 5.3. Arquivo `client.py`
 
-Responsável pela interação com o usuário e pela comunicação com o servidor.
+**`do_operation(server, operation_id, arguments)`**
 
-**`do_operation(operation, arguments)`**
-
-Cria a requisição, estabelece a conexão TCP com o servidor, envia a mensagem, aguarda a resposta e realiza sua decodificação.
+Gera um novo `requestId`, conecta ao servidor indicado pelo `RemoteRef`, envia a requisição e fica bloqueado até a resposta chegar ou passarem 5 segundos. Confere se a resposta é um Reply com o mesmo `requestId` e devolve o resultado em bytes.
 
 **`main()`**
 
-Apresenta o menu de operações, recebe os valores informados pelo usuário, solicita a execução ao servidor e exibe o resultado ou a mensagem de erro.
+Mostra o menu, lê os números, empacota com `marshal`, chama `do_operation` e exibe o resultado ou o erro. Repete até o usuário digitar 0.
 
-## 6. Tecnologias utilizadas
+## 6. Relação com a seção 5.2 do livro
+
+### As três primitivas
+
+| No livro (Figura 5.3) | Neste projeto |
+|---|---|
+| `doOperation(RemoteRef s, int operationId, byte[] arguments)` | `do_operation(server, operation_id, arguments)` |
+| `getRequest()` | `get_request(connection)` |
+| `sendReply(byte[] reply, InetAddress clientHost, int clientPort)` | `send_reply(connection, reply)` |
+
+`get_request` e `send_reply` recebem a conexão porque, no TCP, o socket da conexão já identifica o endereço e a porta do cliente. Além disso, `get_request` devolve a mensagem já desempacotada, em vez do vetor de bytes.
+
+### Por que TCP
+
+O livro descreve o protocolo com datagramas UDP, mas também apresenta o TCP como opção. Com TCP, a entrega é confiável e ordenada e o tamanho das mensagens não fica limitado a um datagrama. Por isso o projeto não implementa retransmissão, filtragem de duplicatas nem histórico de respostas.
+
+### Falhas e limitações
+
+- Se o servidor não responder em 5 segundos, o cliente informa a falha e não reenvia a requisição.
+- Nesse caso o cliente não sabe se a operação foi executada, o que corresponde à semântica "talvez" (Figura 5.9).
+- O `requestId` volta a 1 cada vez que o cliente é reiniciado.
+- O endereço padrão é `127.0.0.1`, ou seja, cliente e servidor rodam na mesma máquina.
+
+## 7. Tecnologias utilizadas
 
 - **Python 3:** linguagem utilizada para desenvolver a aplicação.
-- **Socket:** biblioteca nativa do Python utilizada para comunicação entre processos.
-- **TCP:** protocolo de transporte responsável pela transmissão confiável e ordenada dos dados.
-- **JSON:** formato utilizado para estruturar as mensagens.
-- **Git e GitHub:** ferramentas utilizadas para versionamento e publicação
+- **socket:** biblioteca nativa usada para a comunicação entre processos.
+- **threading:** biblioteca nativa usada para atender vários clientes.
+- **TCP:** protocolo de transporte confiável e ordenado.
+- **JSON:** formato usado para empacotar as mensagens.
+- **Git e GitHub:** versionamento e publicação.
 
-
-## 7. Como testar
+## 8. Como testar
 
 **Requisito:** Python 3.7 ou superior (não usa bibliotecas externas).
 
